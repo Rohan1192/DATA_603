@@ -1,0 +1,147 @@
+# Student: Rohan Reddy Ramireddy | Course: DATA 603 | Assignment 2: MapReduce
+# DOB: 2002-04-28 | Book: Harry Potter and the Goblet of Fire (Book 4)
+# file1.txt pages: 28–37 | file2.txt pages: 102–111
+# Dependencies:
+#   pip install pyspellchecker    # required for Part 2 (non-English detection)
+
+import re
+from collections import defaultdict
+from typing import Iterable, Tuple, List, Dict, Set
+
+try:
+    from spellchecker import SpellChecker
+    HAS_SPELLCHECKER = True
+except Exception:
+    HAS_SPELLCHECKER = False
+
+
+FILE1 = '/content/file1.txt'   # pages 28–37 extracted into this text file
+FILE2 = '/content/file2.txt'   # pages 102–111 extracted into this text file
+TOP_N = 50                     # how many top items to print
+REMOVE_STOPWORDS = False       # set True if you want to ignore stopwords for file1 counts
+
+# Basic English stopwords (expand as needed)
+STOPWORDS: Set[str] = {
+    "the","a","an","and","or","but","if","then","so","because","as","of","to","in","on","for",
+    "with","at","by","from","up","down","out","over","under","again","further","no","nor",
+    "not","only","own","same","too","very","can","will","just","don","now","s","t","re","ll",
+    "d","m","ve","is","are","was","were","be","been","being","it","its","he","she","they","them",
+    "you","your","yours","we","us","our","ours","i","me","my","mine","this","that","these","those"
+}
+
+# Whitelist for HP names/terms that the spellchecker might mark as non-English.
+HP_WHITELIST: Set[str] = {
+    # people
+    "Harry","Hermione","Ron","Weasley","George","Fred","Molly","Arthur","Krum","Viktor","Cedric",
+    "Diggory","Karkaroff","Crouch","Mundungus",
+    # places/things
+    "Azkaban","Gryffindor","Muggles","Owlery","Triwizard","Portkey","Portkeys","Quidditch",
+    # spells (and common forms)
+    "Imperius","Cruciatus","Crucio","Avada","Kedavra"
+}
+
+# Preserve contractions like "didn't", "we're"
+TOKEN_PATTERN = re.compile(r"[A-Za-z]+(?:'[A-Za-z]+)?")
+
+def tokenize(text: str) -> List[str]:
+    """Return list of tokens preserving simple English contractions."""
+    return TOKEN_PATTERN.findall(text)
+
+# -----------------------------
+# Part 1: Word Count (file1.txt) using a MapReduce style
+# -----------------------------
+def map_function_word_count(text: str, remove_stopwords: bool=False) -> Iterable[Tuple[str, int]]:
+    for tok in tokenize(text):
+        w = tok.lower()
+        if remove_stopwords and w in STOPWORDS:
+            continue
+        yield (w, 1)
+
+def reduce_function_sum(word: str, counts: List[int]) -> Tuple[str, int]:
+    return (word, sum(counts))
+
+def run_mapreduce_word_count(file_path: str, remove_stopwords: bool=False) -> List[Tuple[str, int]]:
+    try:
+        with open(file_path, 'r', encoding='utf-8') as f:
+            text = f.read()
+    except FileNotFoundError:
+        print(f"Error: The file '{file_path}' was not found. Upload it to your runtime.")
+        return []
+
+    intermediate = defaultdict(list)
+    for word, c in map_function_word_count(text, remove_stopwords=remove_stopwords):
+        intermediate[word].append(c)
+
+    results = [reduce_function_sum(w, cs) for w, cs in intermediate.items()]
+    results.sort(key=lambda x: x[1], reverse=True)
+    return results
+
+# -----------------------------
+# Part 2: Non-English Word Count (file2.txt)
+# -----------------------------
+def map_function_non_english(text: str) -> Iterable[Tuple[str, int]]:
+    """Yield (original_token, 1) for tokens likely non-English (names, spells, etc.)."""
+    if not HAS_SPELLCHECKER:
+        raise ImportError("pyspellchecker not installed. Run: pip install pyspellchecker")
+
+    spell = SpellChecker()
+    tokens = tokenize(text)
+
+    # Build a set of known English words (lowercased) from the spellchecker
+    english_known = set(w.lower() for w in spell.known(tokens))
+
+    # HP whitelist (lowercased) to force include proper nouns/spells in output
+    hp_lower = {w.lower() for w in HP_WHITELIST}
+
+    for tok in tokens:
+        low = tok.lower()
+        # Non-English if (a) not recognized as English, or (b) in HP whitelist (proper nouns/spells)
+        if (low not in english_known and not low.isdigit()) or (low in hp_lower):
+            yield (tok, 1)
+
+def run_mapreduce_non_english(file_path: str) -> List[Tuple[str, int]]:
+    if not HAS_SPELLCHECKER:
+        print("Note: pyspellchecker not installed. Skipping Non-English analysis.")
+        return []
+
+    try:
+        with open(file_path, 'r', encoding='utf-8') as f:
+            text = f.read()
+    except FileNotFoundError:
+        print(f"Error: The file '{file_path}' was not found. Upload it to your runtime.")
+        return []
+
+    intermediate = defaultdict(list)
+    for word, c in map_function_non_english(text):
+        intermediate[word].append(c)
+
+    results = [reduce_function_sum(w, cs) for w, cs in intermediate.items()]
+    results.sort(key=lambda x: x[1], reverse=True)
+    return results
+
+# -----------------------------
+# Main
+# -----------------------------
+if __name__ == "__main__":
+    print("--- Analysis of file1.txt (Word Occurrences) ---")
+    word_counts = run_mapreduce_word_count(FILE1, remove_stopwords=REMOVE_STOPWORDS)
+    if word_counts:
+        for w, c in word_counts[:TOP_N]:
+            print(f"'{w}': {c}")
+    else:
+        print("No results for file1.")
+
+    print("\n" + "="*50 + "\n")
+
+    print("--- Analysis of file2.txt (Non-English Words) ---")
+    try:
+        non_english = run_mapreduce_non_english(FILE2)
+        if non_english:
+            print("Non-English words (names, places, spells, etc.) and their counts:")
+            for w, c in non_english[:TOP_N]:
+                print(f"'{w}': {c}")
+        else:
+            print("No results for file2 (or pyspellchecker not installed).")
+    except ImportError as e:
+        print(str(e))
+        print("To enable Part 2, install dependency and re-run: pip install pyspellchecker")
